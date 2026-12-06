@@ -1,0 +1,14 @@
+{
+  "name": "Shark",
+  "short_name": "Shark",
+  "description": "A shark gliding through a school of fish that parts around it.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#1b5d94",
+  "theme_color": "#1b5d94",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

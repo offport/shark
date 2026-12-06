@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b5d94">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<title>The School Parts</title>
+<style>
+  /* Plan: top-down sea, pale sunlit centre fading to deep calm blue; navy silhouettes. */
+  :root{--deep:#0e3f6b;--ink:#0a2a4a}
+  html,body{margin:0;height:100%;background:#1b6aa3;overflow:hidden}
+  canvas{display:block;position:fixed;left:0;top:0;width:100vw;height:100vh;height:100lvh;touch-action:none;
+    -webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+  body.idle,body.idle canvas{cursor:none}
+  .cap{position:fixed;left:0;right:0;bottom:max(18px,env(safe-area-inset-bottom));text-align:center;
+    font:500 11px/1.4 ui-rounded,"SF Pro Rounded","Avenir Next",system-ui,sans-serif;letter-spacing:.42em;
+    text-transform:uppercase;color:rgba(255,255,255,.55);pointer-events:none;user-select:none}
+  @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="sea" aria-label="A shark gliding through a circling school of fish that parts around it"></canvas>
+
+<script>
+(() => {
+  const cv = document.getElementById('sea'), ctx = cv.getContext('2d');
+  const slow = matchMedia('(prefers-reduced-motion:reduce)').matches ? 0.4 : 1;
+  let W = 0, H = 0, DPR, R, S, FS, bg, vignette, NFULL = 0, roamX = 0, roamY = 0;
+
+  // ---------- quality: steps down by itself on slow devices (TV browsers, old phones) ----------
+  // each step: [share of the screen's pixel ratio, share of the fish, lowest pixel ratio allowed]
+  const QUALITY = [[1, 1, 1], [0.75, 1, 1], [0.5, 0.85, 1], [0.5, 0.7, 1], [0.5, 0.55, 1], [0.5, 0.42, 1], [0.5, 0.42, 0.75]];
+  let qLevel = 0, qGap = 0, qWork = 0, qCount = 0, qBad = 0, qSkip = true, qRef = 0, qNoHelp = 0, qBack = 0, qDone = false;
+  document.addEventListener('visibilitychange', () => { qSkip = true; });
+  function applyQuality() {
+    const q = QUALITY[qLevel];
+    DPR = Math.max(q[2], Math.min(devicePixelRatio || 1, 2) * q[0]);
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+    if (NFULL) N = Math.round(NFULL * q[1]);
+  }
+  function measure(gap, work) {
+    if (qSkip || document.hidden) { qSkip = false; return; }   // tab was in the background
+    qGap += gap; qWork += work;
+    if (++qCount < 8 || qGap < 2000) return;             // judge about every two seconds
+    const g = qGap / qCount;
+    qGap = qWork = qCount = 0;
+    if (qDone) return;
+    if (qRef) {                                          // did the last step down make frames faster?
+      qNoHelp = g > qRef * 0.9 ? qNoHelp + 1 : 0; qRef = 0;
+      // two steps with no gain: the screen itself is slow (30 Hz), so give the quality back
+      if (qNoHelp >= 2) { qLevel = qBack; applyQuality(); qDone = true; return; }
+    }
+    qBad = g > 21 ? qBad + (g > 50 ? 2 : 1) : 0;
+    if (qBad < 2 || qLevel >= QUALITY.length - 1) return;
+    qBad = 0; qRef = g; if (!qNoHelp) qBack = qLevel;
+    const d0 = DPR, n0 = N;
+    do { qLevel++; applyQuality(); } while (DPR === d0 && N === n0 && qLevel < QUALITY.length - 1);
+  }
+
+  // ---------- layout ----------
+  function resize() {
+    // the canvas is sized in CSS to the largest viewport, so a phone's address bar
+    // sliding in and out does not restart the scene
+    const w = cv.clientWidth || innerWidth, h = cv.clientHeight || innerHeight;
+    if (w === W && h === H) return;
+    W = w; H = h;
+    R = Math.min(W, H) * 0.455;           // school radius
+    S = R / 300;                          // world scale
+    FS = Math.max(S, 0.8) * 1.15;        // fish never get too tiny on phones
+    // spare room beside the school (wide monitors, TVs, tall phones): the shark roams into it
+    roamX = R * 0.42 + Math.max(0, W / 2 - R - 10); roamY = R * 0.42 + Math.max(0, H / 2 - R - 10);
+    resetShark(); seed(); applyQuality();
+    for (let i = 0; i < 260; i++) update(1 / 30);     // let the school settle before the first frame
+    qGap = qWork = qCount = qBad = qRef = 0;
+  }
+  function paintSea() {                                 // the sunlit patch travels with the school
+    const cx = C.x, cy = C.y, far = Math.hypot(W, H);
+    bg = ctx.createRadialGradient(cx, cy - R * 0.1, 0, cx, cy, far * 0.62);
+    bg.addColorStop(0, '#e4f5fc'); bg.addColorStop(0.28, '#b9e1f4');
+    bg.addColorStop(0.58, '#74b9e0'); bg.addColorStop(0.82, '#3a86bd'); bg.addColorStop(1, '#1b5d94');
+    vignette = ctx.createRadialGradient(cx, cy, R * 0.9, cx, cy, far * 0.6);
+    vignette.addColorStop(0, 'rgba(10,50,90,0)'); vignette.addColorStop(1, 'rgba(8,40,78,.38)');
+  }
+
+  // ---------- shark: steers toward a target; idles on a slow figure-eight ----------
+  const SEG = 28, INK = '#0f3a63', BODY = 136;
+  const shark = { x: 0, y: 0, th: 0, w: 0, v: 0, seek: null, lx: 0, ly: 0, u: 0, mark: 0 };
+  const C = { x: 0, y: 0, vx: 0, vy: 0 };              // centre of the school, trails the shark
+  let pts = [], bp = [], beat = 0, T = 0;
+
+  function resetShark() {
+    shark.seek = null; shark.way = null; shark.wayT = 0;
+    shark.x = W / 2 + BODY * 0.4 * S; shark.y = H / 2; shark.th = 0.5; shark.w = 0; shark.v = 20 * S;
+    C.x = W / 2; C.y = H / 2; C.vx = C.vy = 0; bp = [];
+  }
+  const widthAt = k => k < 0.26
+    ? Math.pow(Math.sin((k / 0.26) * Math.PI / 2), 0.62)
+    : 0.075 + 0.925 * Math.pow(Math.cos(((k - 0.26) / 0.74) * Math.PI / 2), 1.55);
+
+  function updateShark(dt) {
+    // tapped target, or else a string of waypoints near the middle of the page that it
+    // crosses in long straight glides, always choosing one that lies roughly ahead
+    let tgt = shark.seek, far = true;
+    if (tgt) {
+      const d = Math.hypot(tgt.x - shark.x, tgt.y - shark.y);
+      far = d > 60 * S;
+      if (d < 26 * S) { shark.seek = null; tgt = null; shark.way = null; }
+    }
+    if (!tgt) {
+      shark.wayT -= dt;
+      const w = shark.way;
+      if (!w || shark.wayT <= 0 || Math.hypot(w.x - shark.x, w.y - shark.y) < 34 * S) {
+        let best = null, bs = -9;
+        for (let i = 0; i < 14; i++) {
+          const a = Math.random() * 6.283, r = Math.random();
+          const c = { x: W / 2 + Math.cos(a) * r * roamX, y: H / 2 + Math.sin(a) * r * roamY };
+          const dx = c.x - shark.x, dy = c.y - shark.y, d = Math.hypot(dx, dy) || 1;
+          const ahead = (dx * Math.cos(shark.th) + dy * Math.sin(shark.th)) / d;
+          const sc = ahead + Math.min(1, d / (R * 0.45)) * 1.2;          // ahead and a good distance away
+          if (sc > bs) { bs = sc; best = c; }
+        }
+        shark.way = best; shark.wayT = 14;
+      }
+      tgt = shark.way;
+    }
+    const dx = tgt.x - shark.x, dy = tgt.y - shark.y;
+    let diff = Math.atan2(dy, dx) - shark.th;
+    diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+    const lim = shark.seek ? 0.7 : 0.42;                              // wide, lazy arcs when idling
+    const want = Math.max(-lim, Math.min(lim, diff * 1.2));
+    shark.w += (want - shark.w) * Math.min(1, dt * 1.8);
+    shark.th += shark.w * dt;
+    const vWant = (shark.seek ? (far ? 50 : 30) : 26) * S;
+    shark.v += (vWant - shark.v) * Math.min(1, dt * 1.2);
+    shark.x += Math.cos(shark.th) * shark.v * dt; shark.y += Math.sin(shark.th) * shark.v * dt;
+    if (shark.mark > 0) shark.mark -= dt;
+
+    // spine: each vertebra is towed by the one in front, so the body trails through turns
+    // the way a real shark's does; joints have a bend limit so it never kinks
+    const L = BODY * S, stepL = L / (SEG - 1), MAXJ = 0.085;
+    if (bp.length !== SEG) { bp = []; for (let i = 0; i < SEG; i++) bp.push([shark.x - Math.cos(shark.th) * stepL * i, shark.y - Math.sin(shark.th) * stepL * i]); }
+    bp[0][0] = shark.x; bp[0][1] = shark.y;
+    let prev = shark.th + Math.PI;
+    for (let i = 1; i < SEG; i++) {
+      let ang = Math.atan2(bp[i][1] - bp[i - 1][1], bp[i][0] - bp[i - 1][0]);
+      let dj = Math.atan2(Math.sin(ang - prev), Math.cos(ang - prev));
+      dj = Math.max(-MAXJ, Math.min(MAXJ, dj)); ang = prev + dj;
+      bp[i][0] = bp[i - 1][0] + Math.cos(ang) * stepL; bp[i][1] = bp[i - 1][1] + Math.sin(ang) * stepL;
+      prev = ang;
+    }
+    // swimming stroke: a wave running nose-to-tail, tiny at the head and widest at the tail,
+    // beating faster the faster the shark swims
+    beat += dt * (1.15 + 0.03 * shark.v / S);
+    pts = [];
+    for (let i = 0; i < SEG; i++) {
+      const k = i / (SEG - 1), q = bp[Math.min(SEG - 1, i + 1)], o = bp[Math.max(0, i - 1)];
+      const m = Math.hypot(q[0] - o[0], q[1] - o[1]) || 1, nx = -(q[1] - o[1]) / m, ny = (q[0] - o[0]) / m;
+      const sway = Math.sin(beat - k * 5.4) * (0.9 + 7.5 * Math.pow(k, 2.1)) * S;
+      pts.push({ x: bp[i][0] + nx * sway, y: bp[i][1] + ny * sway, k, w: widthAt(k) * 13 * S });
+    }
+    for (let i = 0; i < SEG; i++) {
+      const a = pts[Math.max(0, i - 1)], b = pts[Math.min(SEG - 1, i + 1)];
+      const m = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+      pts[i].tx = (a.x - b.x) / m; pts[i].ty = (a.y - b.y) / m;
+      pts[i].nx = -pts[i].ty; pts[i].ny = pts[i].tx;
+    }
+    const mid = pts[SEG >> 1], ox = C.x, oy = C.y, f = Math.min(1, dt * 1.6);
+    const pad = R + 10, clampC = (v, size) => size < 2 * pad ? size / 2 : Math.max(pad, Math.min(size - pad, v));
+    C.x += (clampC(mid.x, W) - C.x) * f; C.y += (clampC(mid.y, H) - C.y) * f;
+    C.vx = (C.x - ox) / dt; C.vy = (C.y - oy) / dt;
+  }
+
+  function fin(p, side, len, sweep, chord) {             // root sits inside the body: no gaps
+    const n = side, s = S;
+    const fx = p.x + p.nx * n * p.w * 0.45 + p.tx * chord * 0.5 * s, fy = p.y + p.ny * n * p.w * 0.45 + p.ty * chord * 0.5 * s;
+    const bx = p.x + p.nx * n * p.w * 0.35 - p.tx * chord * 0.6 * s, by = p.y + p.ny * n * p.w * 0.35 - p.ty * chord * 0.6 * s;
+    const ox = p.x + (p.nx * n * (p.w / s + len) - p.tx * sweep) * s, oy = p.y + (p.ny * n * (p.w / s + len) - p.ty * sweep) * s;
+    ctx.beginPath(); ctx.moveTo(fx, fy);
+    ctx.quadraticCurveTo((fx + ox) / 2 + (p.nx * n * len * 0.22 + p.tx * len * 0.2) * s, (fy + oy) / 2 + (p.ny * n * len * 0.22 + p.ty * len * 0.2) * s, ox, oy);
+    ctx.quadraticCurveTo((bx + ox) / 2 + (p.tx * len * 0.14 - p.nx * n * len * 0.1) * s, (by + oy) / 2 + (p.ty * len * 0.14 - p.ny * n * len * 0.1) * s, bx, by);
+    ctx.closePath(); ctx.fill();
+  }
+  function sharkParts() {
+    const ring = [];
+    for (let i = 0; i < SEG; i++) ring.push([pts[i].x + pts[i].nx * pts[i].w, pts[i].y + pts[i].ny * pts[i].w]);
+    for (let i = SEG - 1; i > 0; i--) ring.push([pts[i].x - pts[i].nx * pts[i].w, pts[i].y - pts[i].ny * pts[i].w]);
+    ctx.beginPath();
+    const M = ring.length;
+    ctx.moveTo((ring[M - 1][0] + ring[0][0]) / 2, (ring[M - 1][1] + ring[0][1]) / 2);
+    for (let i = 0; i < M; i++) { const a = ring[i], b = ring[(i + 1) % M]; ctx.quadraticCurveTo(a[0], a[1], (a[0] + b[0]) / 2, (a[1] + b[1]) / 2); }
+    ctx.closePath(); ctx.fill();
+    const pec = pts[8], pel = pts[17];
+    fin(pec, 1, 27, 26, 17); fin(pec, -1, 27, 26, 17);
+    fin(pel, 1, 6.5, 9, 8); fin(pel, -1, 6.5, 9, 8);
+    const e = pts[SEG - 1], r = pts[SEG - 3];
+    for (const n of [1, -1]) {
+      const tx = e.x - e.tx * 24 * S + e.nx * n * 7.5 * S, ty = e.y - e.ty * 24 * S + e.ny * n * 7.5 * S;
+      ctx.beginPath(); ctx.moveTo(r.x + r.nx * n * r.w, r.y + r.ny * n * r.w);
+      ctx.quadraticCurveTo(e.x + e.nx * n * 5 * S - e.tx * 6 * S, e.y + e.ny * n * 5 * S - e.ty * 6 * S, tx, ty);
+      ctx.quadraticCurveTo(e.x - e.tx * 10 * S, e.y - e.ty * 10 * S, e.x - e.tx * 5 * S - e.nx * n * 1.2 * S, e.y - e.ty * 5 * S - e.ny * n * 1.2 * S);
+      ctx.lineTo(r.x - r.nx * n * r.w, r.y - r.ny * n * r.w);
+      ctx.closePath(); ctx.fill();
+    }
+  }
+  function drawShark() {
+    const OFF = 20000;                                   // shadow pass, drawn off-screen
+    ctx.save(); ctx.translate(-OFF, 0);
+    ctx.shadowColor = 'rgba(12,56,98,.3)'; ctx.shadowBlur = 14 * S * DPR;
+    ctx.shadowOffsetX = (OFF + 9 * S) * DPR; ctx.shadowOffsetY = 15 * S * DPR;
+    ctx.fillStyle = INK; sharkParts(); ctx.restore();
+    ctx.fillStyle = INK; sharkParts();
+  }
+
+  // ---------- fish: boids + predator avoidance, milling around the shark ----------
+  const SHADES = ['#0d3b66', '#17548a', '#2470ab', '#3d8cc4', '#0a2f55'];
+  const KX = new Float32Array(SEG + 1), KY = new Float32Array(SEG + 1), KR = new Float32Array(SEG + 1);
+  let N = 0, X, Y, VX, VY, HX, HY, HOME, SP, LEN, PH, COL, FEAR, cellNext, cellHead, cell, cols, G;
+  function seed() {
+    N = NFULL = Math.round(Math.max(1600, Math.min(3000, 1000 + R * 4.6)));
+    const mk = () => new Float32Array(N);
+    X = mk(); Y = mk(); VX = mk(); VY = mk(); HX = mk(); HY = mk(); HOME = mk(); SP = mk(); LEN = mk(); PH = mk(); FEAR = mk();
+    COL = new Uint8Array(N); cellNext = new Int32Array(N);
+    const r0 = 14 * S;
+    for (let i = 0; i < N; i++) {
+      const r = Math.sqrt(r0 * r0 + Math.random() * (R * R - r0 * r0)), a = Math.random() * Math.PI * 2;   // even fill of the ring
+      X[i] = C.x + Math.cos(a) * r; Y[i] = C.y + Math.sin(a) * r;
+      VX[i] = -Math.sin(a) * 50 * S; VY[i] = Math.cos(a) * 50 * S; HX[i] = VX[i]; HY[i] = VY[i];
+      HOME[i] = r; SP[i] = 0.88 + Math.random() * 0.24; LEN[i] = 5.2 + Math.random() * 3.6;
+      PH[i] = Math.random() * 6.28; COL[i] = (Math.random() * SHADES.length) | 0;
+    }
+    cell = 22 * S; G = R * 1.5; cols = Math.ceil(2 * G / cell) + 1;
+    cellHead = new Int32Array(cols * cols);
+  }
+
+  function stepFish(dt) {
+    const cruise = 54 * S, rP2 = cell * cell, rS = Math.max(8.5 * FS, 10 * S), rS2 = rS * rS;
+    const detect = 84 * S, core = 34 * S, hd0 = Math.cos(shark.th), hd1 = Math.sin(shark.th);
+    const A0 = shark.x + hd0 * 26 * S, A1 = shark.y + hd1 * 26 * S, tl = pts[SEG - 1];
+    const B0 = tl.x - A0, B1 = tl.y - A1, BB = B0 * B0 + B1 * B1 || 1;
+    const wall = 12;
+    const gx0 = C.x - G, gy0 = C.y - G, cm = cols - 1;
+
+    // hard keep-out envelope along the real (bent) spine, wide enough to cover the fins and tail
+    const kn = SEG + 1, far2 = Math.pow(BODY * S, 2), md = pts[SEG >> 1];
+    for (let i = 0; i < SEG; i++) {
+      const k = pts[i].k;
+      KX[i] = pts[i].x; KY[i] = pts[i].y;
+      KR[i] = (k < 0.5 ? 47 : 47 - (k - 0.5) * 58) * S;
+    }
+    KX[SEG] = tl.x - tl.tx * 22 * S; KY[SEG] = tl.y - tl.ty * 22 * S; KR[SEG] = 15 * S;
+
+    cellHead.fill(-1);
+    for (let i = 0; i < N; i++) {
+      const c = Math.max(0, Math.min(cm, ((X[i] - gx0) / cell) | 0)) + Math.max(0, Math.min(cm, ((Y[i] - gy0) / cell) | 0)) * cols;
+      cellNext[i] = cellHead[c]; cellHead[c] = i;
+    }
+    for (let i = 0; i < N; i++) {
+      const x = X[i], y = Y[i], vx = VX[i], vy = VY[i];
+      let ax = 0, ay = 0, n = 0, sx = 0, sy = 0, avx = 0, avy = 0, mx = 0, my = 0;
+      const gx = Math.max(0, Math.min(cm, ((x - gx0) / cell) | 0)), gy = Math.max(0, Math.min(cm, ((y - gy0) / cell) | 0));
+      for (let cy2 = Math.max(0, gy - 1); cy2 <= Math.min(cm, gy + 1); cy2++)
+        for (let cx2 = Math.max(0, gx - 1); cx2 <= Math.min(cm, gx + 1); cx2++)
+          for (let j = cellHead[cx2 + cy2 * cols]; j >= 0; j = cellNext[j]) {
+            if (j === i) continue;
+            const dx = X[j] - x, dy = Y[j] - y, d2 = dx * dx + dy * dy;
+            if (d2 > rP2) continue;
+            if (d2 < rS2) { const d = Math.sqrt(d2) || 0.01, q = 1 - d / rS; sx -= (dx / d) * q; sy -= (dy / d) * q; }
+            avx += VX[j]; avy += VY[j]; mx += dx; my += dy; n++;
+          }
+      if (n) {                                            // separation, alignment, cohesion
+        ax += sx * 150 * S + (avx / n - vx) * 4.2 + (mx / n) * 0.25;
+        ay += sy * 150 * S + (avy / n - vy) * 4.2 + (my / n) * 0.25;
+      }
+      // mill around the shark, each fish holding its own orbit so the ring stays evenly filled
+      const dx = x - C.x, dy = y - C.y, r = Math.hypot(dx, dy) || 1, pull = (HOME[i] - r) * 1.5;
+      ax += ((-dy / r) * cruise * SP[i] + C.vx - vx) * 1.4 + (dx / r) * pull;
+      ay += (( dx / r) * cruise * SP[i] + C.vy - vy) * 1.4 + (dy / r) * pull;
+
+      // predator: steer away from the nearest point along the shark's body
+      const px = x - A0, py = y - A1, u = Math.max(0, Math.min(1, (px * B0 + py * B1) / BB));
+      const ex = px - B0 * u, ey = py - B1 * u, d = Math.hypot(ex, ey) || 1, reach = detect * (1 - 0.4 * u);
+      let fear = FEAR[i];
+      if (d < reach) {
+        const q = 1 - d / reach, f = q * q * 700 * S + Math.max(0, 1 - d / core) * 1600 * S;
+        ax += (ex / d) * f; ay += (ey / d) * f;
+        if (q > fear) fear = q;
+      }
+      if (x < wall) ax += (wall - x) * 60; else if (x > W - wall) ax -= (x - W + wall) * 60;   // stay on the page
+      if (y < wall) ay += (wall - y) * 60; else if (y > H - wall) ay -= (y - H + wall) * 60;
+      let nvx = vx + ax * dt, nvy = vy + ay * dt;
+      const sp = Math.hypot(nvx, nvy) || 1, lo = cruise * 0.6, hi = cruise * (1.3 + 0.9 * fear) + Math.hypot(C.vx, C.vy);
+      const cl = sp < lo ? lo / sp : sp > hi ? hi / sp : 1;
+      VX[i] = nvx * cl; VY[i] = nvy * cl; X[i] = x + VX[i] * dt; Y[i] = y + VY[i] * dt;
+      // never touch: if a fish ends up inside the envelope, slide it back out to the edge
+      let fx = X[i], fy = Y[i];
+      if ((fx - md.x) * (fx - md.x) + (fy - md.y) * (fy - md.y) < far2) {
+        const gap = LEN[i] * FS * 0.6 + 4;
+        for (let pass = 0; pass < 2; pass++) {
+          let worst = 0, wx = 0, wy = 0;
+          for (let j = 0; j < kn; j++) {
+            const qx = fx - KX[j], qy = fy - KY[j], need = KR[j] + gap, dd = qx * qx + qy * qy;
+            if (dd < need * need) { const dq = Math.sqrt(dd) || 0.01, pen = need - dq; if (pen > worst) { worst = pen; wx = qx / dq; wy = qy / dq; } }
+          }
+          if (!worst) break;
+          fx += wx * worst; fy += wy * worst;
+          const vn = VX[i] * wx + VY[i] * wy;
+          if (vn < 0) { VX[i] -= wx * vn; VY[i] -= wy * vn; }       // cancel motion toward the shark
+        }
+        X[i] = fx; Y[i] = fy;
+      }
+      const h = Math.min(1, dt * 5);                      // smoothed heading: no twitching
+      HX[i] += (VX[i] - C.vx - HX[i]) * h; HY[i] += (VY[i] - C.vy - HY[i]) * h;
+      FEAR[i] = fear * Math.pow(0.2, dt);
+      if (X[i] !== X[i] || Y[i] !== Y[i] || VX[i] !== VX[i] || VY[i] !== VY[i]) {   // runs for days: never keep a broken fish
+        const a = Math.random() * 6.283;
+        X[i] = C.x + Math.cos(a) * HOME[i]; Y[i] = C.y + Math.sin(a) * HOME[i];
+        VX[i] = HX[i] = -Math.sin(a) * cruise; VY[i] = HY[i] = Math.cos(a) * cruise; FEAR[i] = 0;
+      }
+    }
+  }
+
+  function drawFish() {
+    for (let c = 0; c < SHADES.length; c++) {
+      ctx.beginPath();
+      for (let i = 0; i < N; i++) {
+        if (COL[i] !== c) continue;
+        const x = X[i], y = Y[i], v = Math.hypot(HX[i], HY[i]) || 1, ux = HX[i] / v, uy = HY[i] / v;
+        const L = LEN[i] * FS, w = L * 0.24, wag = Math.sin(T * 4.5 + PH[i]) * w * 0.45;
+        const hx = x + ux * L * 0.5, hy = y + uy * L * 0.5;
+        const tx = x - ux * L * 0.5 - uy * wag, ty = y - uy * L * 0.5 + ux * wag;
+        ctx.moveTo(hx, hy);
+        ctx.quadraticCurveTo(x - uy * w + ux * L * 0.15, y + ux * w + uy * L * 0.15, tx, ty);
+        ctx.quadraticCurveTo(x + uy * w + ux * L * 0.15, y - ux * w + uy * L * 0.15, hx, hy);
+      }
+      ctx.fillStyle = SHADES[c]; ctx.globalAlpha = c === 3 ? 0.7 : 0.86; ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawLight() {                                  // drifting sunlight on the water
+    const cx = C.x, cy = C.y;
+    ctx.globalCompositeOperation = 'soft-light';
+    for (let i = 0; i < 5; i++) {
+      const a = T * 0.05 + i * 1.9, rr = R * (0.55 + 0.25 * Math.sin(T * 0.07 + i));
+      const x = cx + Math.cos(a) * R * (0.5 + 0.3 * Math.sin(i * 2.3 + T * 0.03));
+      const y = cy + Math.sin(a * 1.3) * R * 0.6;
+      const g = ctx.createRadialGradient(x, y, 0, x, y, rr);
+      g.addColorStop(0, 'rgba(255,255,255,.32)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  function drawMark() {                                   // where you tapped
+    if (shark.mark <= 0 || !shark.tap) return;
+    const a = Math.min(1, shark.mark), k = 1 - shark.mark / 1.6;
+    ctx.lineWidth = 1.5;
+    for (const m of [0, 0.45]) {
+      const q = Math.max(0, k - m); if (!q) continue;
+      ctx.beginPath(); ctx.arc(shark.tap.x, shark.tap.y, 6 + q * 46, 0, 6.283);
+      ctx.strokeStyle = `rgba(255,255,255,${0.75 * a * (1 - q)})`; ctx.stroke();
+    }
+    ctx.beginPath(); ctx.arc(shark.tap.x, shark.tap.y, 3, 0, 6.283);
+    ctx.fillStyle = `rgba(255,255,255,${0.8 * a})`; ctx.fill();
+  }
+
+  // ---------- loop ----------
+  function update(dt) { T += dt; updateShark(dt); stepFish(dt); }
+  let last = performance.now();
+  function frame(now) {
+    const t0 = performance.now(), gap = now - last;
+    const dt = Math.min(0.04, gap / 1000) * slow; last = now;
+    if (dt > 0) update(dt);
+    if (!isFinite(shark.x + shark.y + shark.th + C.x + C.y)) { resetShark(); seed(); applyQuality(); }
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    paintSea();
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+    drawLight(); drawFish(); drawShark(); drawMark();
+    ctx.fillStyle = vignette; ctx.fillRect(0, 0, W, H);
+    measure(gap, performance.now() - t0);
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- always-on: keep the screen awake, hide the cursor, full screen on demand ----------
+  let lock = null;
+  function keepAwake() {
+    if (!navigator.wakeLock || document.visibilityState !== 'visible' || lock) return;
+    navigator.wakeLock.request('screen').then(l => { lock = l; l.addEventListener('release', () => { lock = null; }); }).catch(() => {});
+  }
+  document.addEventListener('visibilitychange', keepAwake);
+  keepAwake();
+
+  let idleT = 0;
+  function awake() { document.body.classList.remove('idle'); clearTimeout(idleT); idleT = setTimeout(() => document.body.classList.add('idle'), 3000); }
+  addEventListener('pointermove', awake); addEventListener('pointerdown', awake);
+  awake();
+
+  function fullscreen() {
+    const d = document, el = d.documentElement;
+    if (d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+    else { const go = el.requestFullscreen || el.webkitRequestFullscreen; if (go) { const p = go.call(el); if (p && p.catch) p.catch(() => {}); } }
+  }
+  cv.addEventListener('dblclick', fullscreen);
+  addEventListener('keydown', e => {                      // F on a keyboard, OK on a TV remote
+    if (e.key === 'f' || e.key === 'F' || e.key === 'Enter') { fullscreen(); keepAwake(); }
+  });
+
+  let down = false;
+  const aim = e => { const m = 34 * S; shark.seek = { x: Math.max(m, Math.min(W - m, e.clientX)), y: Math.max(m, Math.min(H - m, e.clientY)) }; shark.tap = shark.seek; shark.mark = 1.6; };
+  cv.addEventListener('pointerdown', e => { down = true; aim(e); keepAwake(); });
+  cv.addEventListener('pointermove', e => { if (down) aim(e); });
+  addEventListener('pointerup', () => { down = false; });
+  addEventListener('pointercancel', () => { down = false; });
+  addEventListener('resize', resize);
+  addEventListener('orientationchange', () => setTimeout(resize, 300));
+  window.__shark = { get level() { return qLevel; }, get fish() { return N; }, get dpr() { return DPR; }, get size() { return [W, H]; }, get pos() { return [shark.x, shark.y, C.x, C.y]; } };
+  resize();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
