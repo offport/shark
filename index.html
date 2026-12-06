@@ -34,14 +34,17 @@
 
   // ---------- quality: steps down by itself on slow devices (TV browsers, old phones) ----------
   // each step: [share of the screen's pixel ratio, share of the fish, lowest pixel ratio allowed]
-  const QUALITY = [[1, 1, 1], [0.75, 1, 1], [0.5, 0.85, 1], [0.5, 0.7, 1], [0.5, 0.55, 1], [0.5, 0.42, 1], [0.5, 0.42, 0.75]];
-  let qLevel = 0, qGap = 0, qWork = 0, qCount = 0, qBad = 0, qSkip = true, qRef = 0, qNoHelp = 0, qBack = 0, qDone = false;
+  const QUALITY = [[1, 1, 1], [0.75, 1, 1], [0.5, 0.8, 1], [0.5, 0.62, 1], [0.5, 0.47, 1], [0.5, 0.35, 1], [0.5, 0.26, 0.75], [0.5, 0.18, 0.75], [0.5, 0.12, 0.6]];
+  let qLevel = 0, qGap = 0, qWork = 0, qCount = 0, qBad = 0, qSkip = true, qRef = 0, qNoHelp = 0, qBack = 0, qDone = false, qPending = false;
   document.addEventListener('visibilitychange', () => { qSkip = true; });
   function applyQuality() {
     const q = QUALITY[qLevel];
-    DPR = Math.max(q[2], Math.min(devicePixelRatio || 1, 2) * q[0]);
-    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
-    if (NFULL) N = Math.round(NFULL * q[1]);
+    // never more than about 4 million pixels: a 4K screen is drawn a little softer, not slower
+    const base = Math.min(devicePixelRatio || 1, Math.max(1, Math.min(2, Math.sqrt(4.2e6 / (W * H)))));
+    DPR = Math.max(Math.min(q[2], base), base * q[0]);
+    const cw = Math.round(W * DPR), ch = Math.round(H * DPR);
+    if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; }
+    if (NFULL) N = Math.max(200, Math.round(NFULL * q[1]));
   }
   function measure(gap, work) {
     if (qSkip || document.hidden) { qSkip = false; return; }   // tab was in the background
@@ -53,13 +56,12 @@
     if (qRef) {                                          // did the last step down make frames faster?
       qNoHelp = g > qRef * 0.9 ? qNoHelp + 1 : 0; qRef = 0;
       // two steps with no gain: the screen itself is slow (30 Hz), so give the quality back
-      if (qNoHelp >= 2) { qLevel = qBack; applyQuality(); qDone = true; return; }
+      if (qNoHelp >= 2) { qLevel = qBack; qPending = true; qDone = true; return; }
     }
     qBad = g > 21 ? qBad + (g > 50 ? 2 : 1) : 0;
     if (qBad < 2 || qLevel >= QUALITY.length - 1) return;
     qBad = 0; qRef = g; if (!qNoHelp) qBack = qLevel;
-    const d0 = DPR, n0 = N;
-    do { qLevel++; applyQuality(); } while (DPR === d0 && N === n0 && qLevel < QUALITY.length - 1);
+    qLevel++; qPending = true;                           // applied at the start of the next frame
   }
 
   // ---------- layout ----------
@@ -74,17 +76,37 @@
     FS = Math.max(S, 0.8) * 1.15;        // fish never get too tiny on phones
     // spare room beside the school (wide monitors, TVs, tall phones): the shark roams into it
     roamX = R * 0.42 + Math.max(0, W / 2 - R - 10); roamY = R * 0.42 + Math.max(0, H / 2 - R - 10);
-    resetShark(); seed(); applyQuality();
-    for (let i = 0; i < 260; i++) update(1 / 30);     // let the school settle before the first frame
-    qGap = qWork = qCount = qBad = qRef = 0;
+    seaK = Math.max(1, Math.max(W, H) / 320);            // sea and light are painted small, then stretched
+    seaCv.width = Math.ceil(W / seaK); seaCv.height = Math.ceil(H / seaK);
+    shK = 5 * S; shCv.width = shCv.height = Math.ceil(2.4 * BODY * S / shK);
+    resetShark(); seed();
+    // let the school settle before the first frame, but never hold the page for long;
+    // how long a step takes also tells us how many fish this device can carry
+    const t0 = performance.now(); let n = 0;
+    while (n < 260 && (n < 12 || performance.now() - t0 < 250)) { update(1 / 30); n++; }
+    const per = calPer = (performance.now() - t0) / n;
+    if (per > 4) {
+      let lv = 0; while (lv < QUALITY.length - 1 && QUALITY[lv][1] > 4.6 / per) lv++;
+      if (lv > qLevel) qLevel = lv;
+    }
+    applyQuality();
+    qGap = qWork = qCount = qBad = qRef = 0; qPending = false;
   }
+  const seaCv = document.createElement('canvas'), sea = seaCv.getContext('2d');
+  const shCv = document.createElement('canvas'), shx = shCv.getContext('2d');
+  let seaK = 1, shK = 1, calPer = 0;
   function paintSea() {                                 // the sunlit patch travels with the school
     const cx = C.x, cy = C.y, far = Math.hypot(W, H);
-    bg = ctx.createRadialGradient(cx, cy - R * 0.1, 0, cx, cy, far * 0.62);
+    sea.setTransform(1 / seaK, 0, 0, 1 / seaK, 0, 0);
+    bg = sea.createRadialGradient(cx, cy - R * 0.1, 0, cx, cy, far * 0.62);
     bg.addColorStop(0, '#e4f5fc'); bg.addColorStop(0.28, '#b9e1f4');
     bg.addColorStop(0.58, '#74b9e0'); bg.addColorStop(0.82, '#3a86bd'); bg.addColorStop(1, '#1b5d94');
-    vignette = ctx.createRadialGradient(cx, cy, R * 0.9, cx, cy, far * 0.6);
+    vignette = sea.createRadialGradient(cx, cy, R * 0.9, cx, cy, far * 0.6);
     vignette.addColorStop(0, 'rgba(10,50,90,0)'); vignette.addColorStop(1, 'rgba(8,40,78,.38)');
+    sea.fillStyle = bg; sea.fillRect(0, 0, W, H);
+    drawLight(sea);
+    sea.fillStyle = vignette; sea.fillRect(0, 0, W, H);
+    ctx.drawImage(seaCv, 0, 0, seaCv.width * seaK, seaCv.height * seaK);
   }
 
   // ---------- shark: steers toward a target; idles on a slow figure-eight ----------
@@ -175,7 +197,7 @@
     C.vx = (C.x - ox) / dt; C.vy = (C.y - oy) / dt;
   }
 
-  function fin(p, side, len, sweep, chord) {             // root sits inside the body: no gaps
+  function fin(ctx, p, side, len, sweep, chord) {             // root sits inside the body: no gaps
     const n = side, s = S;
     const fx = p.x + p.nx * n * p.w * 0.45 + p.tx * chord * 0.5 * s, fy = p.y + p.ny * n * p.w * 0.45 + p.ty * chord * 0.5 * s;
     const bx = p.x + p.nx * n * p.w * 0.35 - p.tx * chord * 0.6 * s, by = p.y + p.ny * n * p.w * 0.35 - p.ty * chord * 0.6 * s;
@@ -185,7 +207,7 @@
     ctx.quadraticCurveTo((bx + ox) / 2 + (p.tx * len * 0.14 - p.nx * n * len * 0.1) * s, (by + oy) / 2 + (p.ty * len * 0.14 - p.ny * n * len * 0.1) * s, bx, by);
     ctx.closePath(); ctx.fill();
   }
-  function sharkParts() {
+  function sharkParts(ctx) {
     const ring = [];
     for (let i = 0; i < SEG; i++) ring.push([pts[i].x + pts[i].nx * pts[i].w, pts[i].y + pts[i].ny * pts[i].w]);
     for (let i = SEG - 1; i > 0; i--) ring.push([pts[i].x - pts[i].nx * pts[i].w, pts[i].y - pts[i].ny * pts[i].w]);
@@ -195,8 +217,8 @@
     for (let i = 0; i < M; i++) { const a = ring[i], b = ring[(i + 1) % M]; ctx.quadraticCurveTo(a[0], a[1], (a[0] + b[0]) / 2, (a[1] + b[1]) / 2); }
     ctx.closePath(); ctx.fill();
     const pec = pts[8], pel = pts[17];
-    fin(pec, 1, 27, 26, 17); fin(pec, -1, 27, 26, 17);
-    fin(pel, 1, 6.5, 9, 8); fin(pel, -1, 6.5, 9, 8);
+    fin(ctx, pec, 1, 27, 26, 17); fin(ctx, pec, -1, 27, 26, 17);
+    fin(ctx, pel, 1, 6.5, 9, 8); fin(ctx, pel, -1, 6.5, 9, 8);
     const e = pts[SEG - 1], r = pts[SEG - 3];
     for (const n of [1, -1]) {
       const tx = e.x - e.tx * 24 * S + e.nx * n * 7.5 * S, ty = e.y - e.ty * 24 * S + e.ny * n * 7.5 * S;
@@ -208,12 +230,13 @@
     }
   }
   function drawShark() {
-    const OFF = 20000;                                   // shadow pass, drawn off-screen
-    ctx.save(); ctx.translate(-OFF, 0);
-    ctx.shadowColor = 'rgba(12,56,98,.3)'; ctx.shadowBlur = 14 * S * DPR;
-    ctx.shadowOffsetX = (OFF + 9 * S) * DPR; ctx.shadowOffsetY = 15 * S * DPR;
-    ctx.fillStyle = INK; sharkParts(); ctx.restore();
-    ctx.fillStyle = INK; sharkParts();
+    // soft shadow: the shark drawn tiny into a buffer, stretched back up (no costly blur)
+    const m = pts[SEG >> 1], side = shCv.width, half = side * shK / 2;
+    shx.setTransform(1, 0, 0, 1, 0, 0); shx.clearRect(0, 0, side, side);
+    shx.setTransform(1 / shK, 0, 0, 1 / shK, side / 2 - m.x / shK, side / 2 - m.y / shK);
+    shx.fillStyle = 'rgb(12,56,98)'; sharkParts(shx);
+    ctx.globalAlpha = 0.3; ctx.drawImage(shCv, m.x - half + 9 * S, m.y - half + 15 * S, side * shK, side * shK); ctx.globalAlpha = 1;
+    ctx.fillStyle = INK; sharkParts(ctx);
   }
 
   // ---------- fish: boids + predator avoidance, milling around the shark ----------
@@ -331,7 +354,7 @@
         if (COL[i] !== c) continue;
         const x = X[i], y = Y[i], v = Math.hypot(HX[i], HY[i]) || 1, ux = HX[i] / v, uy = HY[i] / v;
         const L = LEN[i] * FS, w = L * 0.24, wag = Math.sin(T * 4.5 + PH[i]) * w * 0.45;
-        const hx = x + ux * L * 0.5, hy = y + uy * L * 0.5;
+const hx = x + ux * L * 0.5, hy = y + uy * L * 0.5;
         const tx = x - ux * L * 0.5 - uy * wag, ty = y - uy * L * 0.5 + ux * wag;
         ctx.moveTo(hx, hy);
         ctx.quadraticCurveTo(x - uy * w + ux * L * 0.15, y + ux * w + uy * L * 0.15, tx, ty);
@@ -342,7 +365,7 @@
     ctx.globalAlpha = 1;
   }
 
-  function drawLight() {                                  // drifting sunlight on the water
+  function drawLight(ctx) {                                  // drifting sunlight on the water
     const cx = C.x, cy = C.y;
     ctx.globalCompositeOperation = 'soft-light';
     for (let i = 0; i < 5; i++) {
@@ -373,17 +396,15 @@
   function update(dt) { T += dt; updateShark(dt); stepFish(dt); }
   let last = performance.now();
   function frame(now) {
+    requestAnimationFrame(frame);                        // first, so one bad frame can never stop the loop
     const t0 = performance.now(), gap = now - last;
-    const dt = Math.min(0.04, gap / 1000) * slow; last = now;
+    const dt = Math.min(0.066, gap / 1000) * slow; last = now;   // keeps real speed down to 15 frames a second
+    if (qPending) { qPending = false; applyQuality(); }
     if (dt > 0) update(dt);
     if (!isFinite(shark.x + shark.y + shark.th + C.x + C.y)) { resetShark(); seed(); applyQuality(); }
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-    paintSea();
-    ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
-    drawLight(); drawFish(); drawShark(); drawMark();
-    ctx.fillStyle = vignette; ctx.fillRect(0, 0, W, H);
+    paintSea(); drawFish(); drawShark(); drawMark();
     measure(gap, performance.now() - t0);
-    requestAnimationFrame(frame);
   }
 
   // ---------- always-on: keep the screen awake, hide the cursor, full screen on demand ----------
@@ -418,7 +439,7 @@
   addEventListener('pointercancel', () => { down = false; });
   addEventListener('resize', resize);
   addEventListener('orientationchange', () => setTimeout(resize, 300));
-  window.__shark = { get level() { return qLevel; }, get fish() { return N; }, get dpr() { return DPR; }, get size() { return [W, H]; }, get pos() { return [shark.x, shark.y, C.x, C.y]; } };
+  window.__shark = { get per() { return calPer; }, get level() { return qLevel; }, get fish() { return N; }, get dpr() { return DPR; }, get size() { return [W, H]; }, get pos() { return [shark.x, shark.y, C.x, C.y]; } };
   resize();
   requestAnimationFrame(frame);
 })();
