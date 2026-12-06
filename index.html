@@ -74,11 +74,12 @@
     R = Math.min(W, H) * 0.455;           // school radius
     S = R / 300;                          // world scale
     FS = Math.max(S, 0.8) * 1.15;        // fish never get too tiny on phones
-    // spare room beside the school (wide monitors, TVs, tall phones): the shark roams into it
-    roamX = R * 0.42 + Math.max(0, W / 2 - R - 10); roamY = R * 0.42 + Math.max(0, H / 2 - R - 10);
+    // spare room beside the school (wide monitors, TVs, tall phones): the shark drifts a little way
+    // into it, but stays around the middle of the screen
+    roamX = R * 0.42 + Math.max(0, W / 2 - R - 10) * 0.3; roamY = R * 0.42 + Math.max(0, H / 2 - R - 10) * 0.3;
     seaK = Math.max(1, Math.max(W, H) / 320);            // sea and light are painted small, then stretched
     seaCv.width = Math.ceil(W / seaK); seaCv.height = Math.ceil(H / seaK);
-    shK = 5 * S; shCv.width = shCv.height = Math.ceil(2.4 * BODY * S / shK);
+    shK = 2 * S; shCv.width = shCv.height = blCv.width = blCv.height = Math.ceil(2.6 * BODY * S / shK);
     resetShark(); seed();
     // let the school settle before the first frame, but never hold the page for long;
     // how long a step takes also tells us how many fish this device can carry
@@ -94,6 +95,7 @@
   }
   const seaCv = document.createElement('canvas'), sea = seaCv.getContext('2d');
   const shCv = document.createElement('canvas'), shx = shCv.getContext('2d');
+  const blCv = document.createElement('canvas'), blx = blCv.getContext('2d');
   let seaK = 1, shK = 1, calPer = 0;
   function paintSea() {                                 // the sunlit patch travels with the school
     const cx = C.x, cy = C.y, far = Math.hypot(W, H);
@@ -230,12 +232,20 @@
     }
   }
   function drawShark() {
-    // soft shadow: the shark drawn tiny into a buffer, stretched back up (no costly blur)
+    // soft shadow: the shark drawn small into a buffer, blurred there by averaging
+    // shifted copies, then stretched back up (cheap, and smooth at any screen size)
     const m = pts[SEG >> 1], side = shCv.width, half = side * shK / 2;
     shx.setTransform(1, 0, 0, 1, 0, 0); shx.clearRect(0, 0, side, side);
     shx.setTransform(1 / shK, 0, 0, 1 / shK, side / 2 - m.x / shK, side / 2 - m.y / shK);
     shx.fillStyle = 'rgb(12,56,98)'; sharkParts(shx);
-    ctx.globalAlpha = 0.3; ctx.drawImage(shCv, m.x - half + 9 * S, m.y - half + 15 * S, side * shK, side * shK); ctx.globalAlpha = 1;
+    blx.globalCompositeOperation = 'source-over'; blx.globalAlpha = 1; blx.clearRect(0, 0, side, side);
+    blx.globalCompositeOperation = 'lighter'; blx.globalAlpha = 1 / 19;
+    blx.drawImage(shCv, 0, 0);
+    for (let i = 0; i < 18; i++) {
+      const r = (i < 6 ? 1.6 : i < 12 ? 3.2 : 4.8), a = i * Math.PI / 3 + (i < 6 ? 0 : i < 12 ? 0.52 : 0.26);
+      blx.drawImage(shCv, Math.cos(a) * r, Math.sin(a) * r);
+    }
+    ctx.globalAlpha = 0.36; ctx.drawImage(blCv, m.x - half + 9 * S, m.y - half + 15 * S, side * shK, side * shK); ctx.globalAlpha = 1;
     ctx.fillStyle = INK; sharkParts(ctx);
   }
 
