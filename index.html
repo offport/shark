@@ -30,7 +30,7 @@
 (() => {
   const cv = document.getElementById('sea'), ctx = cv.getContext('2d');
   const slow = matchMedia('(prefers-reduced-motion:reduce)').matches ? 0.4 : 1;
-  let W = 0, H = 0, DPR, R, S, FS, bg, vignette, NFULL = 0, roamX = 0, roamY = 0;
+  let W = 0, H = 0, DPR, R, S, SK, FS, bg, vignette, NFULL = 0, roamX = 0, roamY = 0;
 
   // ---------- quality: steps down by itself on slow devices (TV browsers, old phones) ----------
   // each step: [share of the screen's pixel ratio, share of the fish, lowest pixel ratio allowed]
@@ -73,21 +73,22 @@
     W = w; H = h;
     R = Math.min(W, H) * 0.455;           // school radius
     S = R / 300;                          // world scale
+    SK = S * 0.75;                        // the shark's own scale
     FS = Math.max(S, 0.8) * 1.15;        // fish never get too tiny on phones
     // spare room beside the school (wide monitors, TVs, tall phones): the shark drifts a little way
     // into it, but stays around the middle of the screen
     roamX = R * 0.42 + Math.max(0, W / 2 - R - 10) * 0.3; roamY = R * 0.42 + Math.max(0, H / 2 - R - 10) * 0.3;
     seaK = Math.max(1, Math.max(W, H) / 320);            // sea and light are painted small, then stretched
     seaCv.width = Math.ceil(W / seaK); seaCv.height = Math.ceil(H / seaK);
-    shK = 2 * S; shCv.width = shCv.height = blCv.width = blCv.height = Math.ceil(2.6 * BODY * S / shK);
+    shK = 2 * SK; shCv.width = shCv.height = blCv.width = blCv.height = Math.ceil(2.6 * BODY * SK / shK);
     resetShark(); seed();
     // let the school settle before the first frame, but never hold the page for long;
     // how long a step takes also tells us how many fish this device can carry
     const t0 = performance.now(); let n = 0;
     while (n < 260 && (n < 12 || performance.now() - t0 < 250)) { update(1 / 30); n++; }
     const per = calPer = (performance.now() - t0) / n;
-    if (per > 4) {
-      let lv = 0; while (lv < QUALITY.length - 1 && QUALITY[lv][1] > 4.6 / per) lv++;
+    if (per > 9) {
+      let lv = 0; while (lv < QUALITY.length - 1 && QUALITY[lv][1] > 10 / per) lv++;
       if (lv > qLevel) qLevel = lv;
     }
     applyQuality();
@@ -119,7 +120,7 @@
 
   function resetShark() {
     shark.seek = null; shark.way = null; shark.wayT = 0;
-    shark.x = W / 2 + BODY * 0.4 * S; shark.y = H / 2; shark.th = 0.5; shark.w = 0; shark.v = 20 * S;
+    shark.x = W / 2 + BODY * 0.4 * SK; shark.y = H / 2; shark.th = 0.5; shark.w = 0; shark.v = 20 * S;
     C.x = W / 2; C.y = H / 2; C.vx = C.vy = 0; bp = [];
   }
   const widthAt = k => k < 0.26
@@ -166,7 +167,7 @@
 
     // spine: each vertebra is towed by the one in front, so the body trails through turns
     // the way a real shark's does; joints have a bend limit so it never kinks
-    const L = BODY * S, stepL = L / (SEG - 1), MAXJ = 0.085;
+    const L = BODY * SK, stepL = L / (SEG - 1), MAXJ = 0.085;
     if (bp.length !== SEG) { bp = []; for (let i = 0; i < SEG; i++) bp.push([shark.x - Math.cos(shark.th) * stepL * i, shark.y - Math.sin(shark.th) * stepL * i]); }
     bp[0][0] = shark.x; bp[0][1] = shark.y;
     let prev = shark.th + Math.PI;
@@ -184,8 +185,8 @@
     for (let i = 0; i < SEG; i++) {
       const k = i / (SEG - 1), q = bp[Math.min(SEG - 1, i + 1)], o = bp[Math.max(0, i - 1)];
       const m = Math.hypot(q[0] - o[0], q[1] - o[1]) || 1, nx = -(q[1] - o[1]) / m, ny = (q[0] - o[0]) / m;
-      const sway = Math.sin(beat - k * 5.4) * (0.9 + 7.5 * Math.pow(k, 2.1)) * S;
-      pts.push({ x: bp[i][0] + nx * sway, y: bp[i][1] + ny * sway, k, w: widthAt(k) * 13 * S });
+      const sway = Math.sin(beat - k * 5.4) * (0.9 + 7.5 * Math.pow(k, 2.1)) * SK;
+      pts.push({ x: bp[i][0] + nx * sway, y: bp[i][1] + ny * sway, k, w: widthAt(k) * 13 * SK });
     }
     for (let i = 0; i < SEG; i++) {
       const a = pts[Math.max(0, i - 1)], b = pts[Math.min(SEG - 1, i + 1)];
@@ -200,7 +201,7 @@
   }
 
   function fin(ctx, p, side, len, sweep, chord) {             // root sits inside the body: no gaps
-    const n = side, s = S;
+    const n = side, s = SK;
     const fx = p.x + p.nx * n * p.w * 0.45 + p.tx * chord * 0.5 * s, fy = p.y + p.ny * n * p.w * 0.45 + p.ty * chord * 0.5 * s;
     const bx = p.x + p.nx * n * p.w * 0.35 - p.tx * chord * 0.6 * s, by = p.y + p.ny * n * p.w * 0.35 - p.ty * chord * 0.6 * s;
     const ox = p.x + (p.nx * n * (p.w / s + len) - p.tx * sweep) * s, oy = p.y + (p.ny * n * (p.w / s + len) - p.ty * sweep) * s;
@@ -223,10 +224,10 @@
     fin(ctx, pel, 1, 6.5, 9, 8); fin(ctx, pel, -1, 6.5, 9, 8);
     const e = pts[SEG - 1], r = pts[SEG - 3];
     for (const n of [1, -1]) {
-      const tx = e.x - e.tx * 24 * S + e.nx * n * 7.5 * S, ty = e.y - e.ty * 24 * S + e.ny * n * 7.5 * S;
+      const tx = e.x - e.tx * 24 * SK + e.nx * n * 7.5 * SK, ty = e.y - e.ty * 24 * SK + e.ny * n * 7.5 * SK;
       ctx.beginPath(); ctx.moveTo(r.x + r.nx * n * r.w, r.y + r.ny * n * r.w);
-      ctx.quadraticCurveTo(e.x + e.nx * n * 5 * S - e.tx * 6 * S, e.y + e.ny * n * 5 * S - e.ty * 6 * S, tx, ty);
-      ctx.quadraticCurveTo(e.x - e.tx * 10 * S, e.y - e.ty * 10 * S, e.x - e.tx * 5 * S - e.nx * n * 1.2 * S, e.y - e.ty * 5 * S - e.ny * n * 1.2 * S);
+      ctx.quadraticCurveTo(e.x + e.nx * n * 5 * SK - e.tx * 6 * SK, e.y + e.ny * n * 5 * SK - e.ty * 6 * SK, tx, ty);
+      ctx.quadraticCurveTo(e.x - e.tx * 10 * SK, e.y - e.ty * 10 * SK, e.x - e.tx * 5 * SK - e.nx * n * 1.2 * SK, e.y - e.ty * 5 * SK - e.ny * n * 1.2 * SK);
       ctx.lineTo(r.x - r.nx * n * r.w, r.y - r.ny * n * r.w);
       ctx.closePath(); ctx.fill();
     }
@@ -245,7 +246,7 @@
       const r = (i < 6 ? 1.6 : i < 12 ? 3.2 : 4.8), a = i * Math.PI / 3 + (i < 6 ? 0 : i < 12 ? 0.52 : 0.26);
       blx.drawImage(shCv, Math.cos(a) * r, Math.sin(a) * r);
     }
-    ctx.globalAlpha = 0.36; ctx.drawImage(blCv, m.x - half + 9 * S, m.y - half + 15 * S, side * shK, side * shK); ctx.globalAlpha = 1;
+    ctx.globalAlpha = 0.36; ctx.drawImage(blCv, m.x - half + 9 * SK, m.y - half + 15 * SK, side * shK, side * shK); ctx.globalAlpha = 1;
     ctx.fillStyle = INK; sharkParts(ctx);
   }
 
@@ -254,7 +255,7 @@
   const KX = new Float32Array(SEG + 1), KY = new Float32Array(SEG + 1), KR = new Float32Array(SEG + 1);
   let N = 0, X, Y, VX, VY, HX, HY, HOME, SP, LEN, PH, COL, FEAR, cellNext, cellHead, cell, cols, G;
   function seed() {
-    N = NFULL = Math.round(Math.max(1600, Math.min(3000, 1000 + R * 4.6)));
+    N = NFULL = Math.round(Math.max(3200, Math.min(6000, 2000 + R * 9.2)));
     const mk = () => new Float32Array(N);
     X = mk(); Y = mk(); VX = mk(); VY = mk(); HX = mk(); HY = mk(); HOME = mk(); SP = mk(); LEN = mk(); PH = mk(); FEAR = mk();
     COL = new Uint8Array(N); cellNext = new Int32Array(N);
@@ -272,20 +273,20 @@
 
   function stepFish(dt) {
     const cruise = 54 * S, rP2 = cell * cell, rS = Math.max(8.5 * FS, 10 * S), rS2 = rS * rS;
-    const detect = 84 * S, core = 34 * S, hd0 = Math.cos(shark.th), hd1 = Math.sin(shark.th);
-    const A0 = shark.x + hd0 * 26 * S, A1 = shark.y + hd1 * 26 * S, tl = pts[SEG - 1];
+    const detect = 84 * SK, core = 34 * SK, hd0 = Math.cos(shark.th), hd1 = Math.sin(shark.th);
+    const A0 = shark.x + hd0 * 26 * SK, A1 = shark.y + hd1 * 26 * SK, tl = pts[SEG - 1];
     const B0 = tl.x - A0, B1 = tl.y - A1, BB = B0 * B0 + B1 * B1 || 1;
     const wall = 12;
     const gx0 = C.x - G, gy0 = C.y - G, cm = cols - 1;
 
     // hard keep-out envelope along the real (bent) spine, wide enough to cover the fins and tail
-    const kn = SEG + 1, far2 = Math.pow(BODY * S, 2), md = pts[SEG >> 1];
+    const kn = SEG + 1, far2 = Math.pow(BODY * SK, 2), md = pts[SEG >> 1];
     for (let i = 0; i < SEG; i++) {
       const k = pts[i].k;
       KX[i] = pts[i].x; KY[i] = pts[i].y;
-      KR[i] = (k < 0.5 ? 47 : 47 - (k - 0.5) * 58) * S;
+      KR[i] = (k < 0.5 ? 47 : 47 - (k - 0.5) * 58) * SK;
     }
-    KX[SEG] = tl.x - tl.tx * 22 * S; KY[SEG] = tl.y - tl.ty * 22 * S; KR[SEG] = 15 * S;
+    KX[SEG] = tl.x - tl.tx * 22 * SK; KY[SEG] = tl.y - tl.ty * 22 * SK; KR[SEG] = 15 * SK;
 
     cellHead.fill(-1);
     for (let i = 0; i < N; i++) {
